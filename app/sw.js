@@ -16,9 +16,6 @@
 //    `{ nearbytes: "uses" }`, recorded under `__uses/<client id>`), its files are answered from those first, and a
 //    bundle is deleted only once no open window uses it. A file at the bundle's paths that the bundle in use lacks is
 //    answered by any bundle kept that has it, never by the site, which may no longer have it.
-// 3. A wake from the meeting point (meeting-point 0.2 §7), which carries nothing, is told as "New activity" unless a
-//    window of the app is open (that one syncs and tells in its own words); a click on it brings a window of the app, or opens one. The words are made
-//    here, on the device: a closed tab holds no unlocked home, so it reads nothing (logic/lock.ts NEW_ACTIVITY).
 const KEPT = "nearbytes-site";
 const HOST = "nearbytes-host";
 const BUNDLE = "nearbytes-bundle-";
@@ -145,29 +142,7 @@ async function keepHost(caches, fetcher, scope) {
   }));
 }
 
-/** The notification a wake shows, the lock's words (logic/lock.ts NEW_ACTIVITY); one at a time, a later one replacing it. */
-const WAKE = { title: "Nearbytes", body: "New activity", tag: "nearbytes-wake" };
-
-/** A wake arrived: told, unless a window of the app is open (it syncs, and notifies in its own words, by itself). */
-async function woken(clients, registration) {
-  const open = await clients.matchAll({ type: "window", includeUncontrolled: true });
-  if (open.some((c) => c.url.startsWith(registration.scope))) return false;
-  await registration.showNotification(WAKE.title, { body: WAKE.body, tag: WAKE.tag, icon: `${registration.scope}icons/icon-192.png` });
-  return true;
-}
-
-/** The notification was clicked: a window of the app brought forward, else the app opened. */
-async function clicked(notification, clients, scope) {
-  notification.close();
-  const open = await clients.matchAll({ type: "window", includeUncontrolled: true });
-  const mine = open.find((c) => c.url.startsWith(scope));
-  if (mine) return mine.focus();
-  return clients.openWindow(scope);
-}
-
 if (typeof self !== "undefined" && self.addEventListener) {
-  self.addEventListener("push", (event) => event.waitUntil(woken(self.clients, self.registration)));
-  self.addEventListener("notificationclick", (event) => event.waitUntil(clicked(event.notification, self.clients, self.registration.scope)));
   self.addEventListener("install", () => self.skipWaiting());
   self.addEventListener("activate", (event) => event.waitUntil(Promise.all([
     self.clients.claim(),
@@ -188,4 +163,4 @@ if (typeof self !== "undefined" && self.addEventListener) {
   });
 }
 
-if (typeof module !== "undefined") module.exports = { answer, ofBundle, uses, keepHost, woken, clicked, WAKE };
+if (typeof module !== "undefined") module.exports = { answer, ofBundle, uses, keepHost };

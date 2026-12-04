@@ -28,7 +28,7 @@ set -eu
 
 SITE=${NEARBYTES_SITE:-https://nearbytes-app.github.io}
 KEY=${NEARBYTES_INSTALL_TEST_KEY:-027fd97767893fdc0bcbaedf04c3a37445147c4262fd6c72ed6633af0c1191a4}
-REVOKED_URL=${NEARBYTES_REVOKED_URL-https://nearbytes.make-become.workers.dev/release/revoked}
+REVOKED_URL=${NEARBYTES_REVOKED_URL-https://sleipnir.taildccb32.ts.net/release/revoked}
 LABEL_RELEASE="nearbytes/update/0.2/release"
 LABEL_REVOKE="nearbytes/update/0.3/revoke"
 

@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Site = if ($env:NEARBYTES_SITE) { $env:NEARBYTES_SITE } else { 'https://nearbytes-app.github.io' }
 $Key = if ($env:NEARBYTES_INSTALL_TEST_KEY) { $env:NEARBYTES_INSTALL_TEST_KEY } else { '027fd97767893fdc0bcbaedf04c3a37445147c4262fd6c72ed6633af0c1191a4' }
-$RevokedUrl = if (Test-Path env:NEARBYTES_REVOKED_URL) { $env:NEARBYTES_REVOKED_URL } else { 'https://nearbytes.make-become.workers.dev/release/revoked' }
+$RevokedUrl = if (Test-Path env:NEARBYTES_REVOKED_URL) { $env:NEARBYTES_REVOKED_URL } else { 'https://sleipnir.taildccb32.ts.net/release/revoked' }
 $TestRoot = $env:NEARBYTES_INSTALL_TEST_ROOT
 
 $verifier = @'
