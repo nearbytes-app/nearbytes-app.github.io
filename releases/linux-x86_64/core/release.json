@@ -1,1 +1,1 @@
-{"format":"nearbytes/update/0.2","layer":"core","version":"1.0.0-beta.113","platform":"linux-x86_64","run":"nearbytes-app","files":[{"path":"nearbytes-app","size":57776136,"sha256":"b84698fd0d80e73b2979673e7be721ae027f0c71ae5ebe16bfe9b942b451fe7f","executable":true}]}
+{"format":"nearbytes/update/0.2","layer":"core","version":"1.0.0-beta.114","platform":"linux-x86_64","run":"nearbytes-app","files":[{"path":"nearbytes-app","size":57736896,"sha256":"a15bf0742b222520b70a7464c56790d9d274dafb7b13ecc10cf3fb3a64adb8fb","executable":true}]}
