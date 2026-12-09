@@ -7,12 +7,15 @@
 // At each start, once: the site's bundle/version.json names the bundle; its manifest and signature are fetched and
 // checked by the core's own check (`nb_bundle_check`: the release key the core ships, the revocations, layer and
 // platform, the core API); each file is fetched and its length and SHA-256 checked against the manifest; only then is
-// anything kept, in the host's storage (`nearbytes-bundle-<manifest hash>`, written whole, its marker last), and run.
+// it kept, in the host's storage (`nearbytes-bundle-<manifest hash>`, its marker last, once whole), and run. At a first
+// visit the page runs once the files its first screen names are in, the others coming behind it; one asked for before
+// it came is fetched and checked by the service worker (sw.js).
 // The site not answering, or a bundle refused, runs the last bundle kept (verified again), as a native app does. Events
 // only: no timer, no poll.
 
 const BUNDLE = "nearbytes-bundle-";
 const HOST = "nearbytes-host";
+const CORE = "core/nearbytes_web.wasm";
 const here = new URL("./", location.href);
 const text = new TextDecoder();
 const status = (words) => {
@@ -51,12 +54,12 @@ const newer = (a, b) => {
 const types = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", json: "application/json", webmanifest: "application/manifest+json", png: "image/png", svg: "image/svg+xml", ico: "image/x-icon", woff2: "font/woff2", woff: "font/woff", wasm: "application/wasm", txt: "text/plain" };
 const typeOf = (path) => types[path.split(".").pop()] ?? "application/octet-stream";
 
-/** The web port's check of a bundle's manifest: the core's own (`nb_bundle_check`). */
+/** The core's check of a bundle's manifest (`nb_bundle_check`), built alone (crates/nearbytes-web-check): the first
+ * screen waits for its 60 KB, and the whole core comes while the person types. */
 async function port() {
-  const response = await fetch(new URL("core/nearbytes_web.wasm", here), { cache: "no-cache" });
-  if (!response.ok) throw new Error(`the app's core could not be loaded (${response.status})`);
-  const bytes = await response.arrayBuffer();
-  const module = await WebAssembly.compile(bytes);
+  const response = await fetch(new URL("core/check.wasm", here), { cache: "no-cache" });
+  if (!response.ok) throw new Error(`the app's check could not be loaded (${response.status})`);
+  const module = await WebAssembly.compile(await response.arrayBuffer());
   // This instance only checks a signature: it asks the system for nothing.
   const imports = { wasi_snapshot_preview1: {} };
   for (const i of WebAssembly.Module.imports(module)) imports[i.module][i.name] = () => 52;
@@ -73,7 +76,7 @@ async function port() {
     if (status !== 0) throw new Error(answer);
     return JSON.parse(answer);
   };
-  return { check, core: await sha256(bytes) };
+  return { check };
 }
 
 // meeting points: begin
@@ -115,21 +118,28 @@ async function main() {
     }
   })();
   working.catch(() => undefined);
-  const given = await config();
-  const signals = meetingPoints(given.signal);
-  const signal = signals[0];
-  const site = new URL(typeof given.bundle === "string" ? given.bundle : "../bundle/", here);
-  const file = (p) => new URL(p, site);
-  const latest = async () => {
-    const r = await fetch(file("version.json"), { cache: "no-store" });
+  // The bundle's name is asked at the default place while the configuration comes; asked again only if it says another.
+  const ask = async (site) => {
+    const r = await fetch(new URL("version.json", site), { cache: "no-store" });
     if (!r.ok) throw new Error(`version.json: ${r.status}`);
     const m = (await r.json()).manifest;
     return typeof m === "string" && /^[0-9a-f]{64}$/.test(m) ? m : null;
   };
-  const asking = latest();
+  const usual = new URL("../bundle/", here);
+  const early = ask(usual);
+  early.catch(() => undefined);
+  const naming = fetch(new URL("core/core.json", here), { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const given = await config();
+  // The core's hash, which the web build writes; the page asks for the core by it (app/src/web/handlers.ts).
+  const named = (await naming).core;
+  const core = /^[0-9a-f]{64}$/.test(named) ? named : await sha256(await (await fetch(new URL(CORE, here), { cache: "no-cache" })).arrayBuffer());
+  const signals = meetingPoints(given.signal);
+  const signal = signals[0];
+  const site = typeof given.bundle === "string" ? new URL(given.bundle, here) : usual;
+  const file = (p) => new URL(p, site);
+  const latest = () => ask(site);
+  const asking = site.href === usual.href ? early : latest();
   asking.catch(() => undefined);
-  const { check, core } = await porting;
-  await working;
   const host = await caches.open(HOST);
   const pointer = new URL("__current", here).href;
 
@@ -148,36 +158,67 @@ async function main() {
     const manifest = await bytesOf(await cache.match(new URL("__manifest", here)));
     const signature = await bytesOf(await cache.match(new URL("__signature", here)));
     if ((await sha256(manifest)) !== hash) return null;
-    const m = check(signature, manifest);
+    const m = (await porting).check(signature, manifest);
     const html = await cache.match(new URL(m.run, here));
     return html ? { hash, version: m.version, html: await html.text() } : null;
   };
 
-  /** The bundle `hash`, fetched, verified and kept (§9), or the one already kept. */
-  const ensure = async (hash) => {
+  /** The bundle `hash`, fetched, verified and kept (§9), or the one already kept. `soon`: given back once the files the
+   * first screen names are kept, the others coming behind (`rest`); else once it is whole. */
+  const ensure = async (hash, soon = false) => {
     const had = await kept(hash).catch(() => null);
     if (had) return had;
-    const manifest = await fetchBytes(file(`${hash}/release.json`));
-    const signature = await fetchBytes(file(`${hash}/release.sig`));
+    const [manifest, signature] = await Promise.all([fetchBytes(file(`${hash}/release.json`)), fetchBytes(file(`${hash}/release.sig`))]);
     if ((await sha256(manifest)) !== hash) throw new Error("the manifest is not the one named");
-    const m = check(signature, manifest);
+    // What the manifest names is asked for while the core, which checks the signature, still comes; nothing is kept or
+    // run before that check.
+    const listed = JSON.parse(text.decode(manifest));
+    const before = await inUse();
+    const asked = new Map();
+    const body = (f) => {
+      if (!asked.has(f.path)) {
+        const got = (async () => {
+          const reused = before?.files.get(f.path);
+          let bytes = reused?.sha === f.sha256 ? reused.bytes : null;
+          // The same file as the core the page itself asks for: one download for both.
+          if (bytes === null && f.path === CORE && core === f.sha256) bytes = await fetchBytes(new URL(`${CORE}?build=${core}`, here)).catch(() => null);
+          bytes ??= await fetchBytes(file(`files/${f.sha256}`));
+          if (bytes.length !== f.size || (await sha256(bytes)) !== f.sha256) throw new Error(`${f.path} is not the file the signature covers`);
+          return bytes;
+        })();
+        got.catch(() => undefined);
+        asked.set(f.path, got);
+      }
+      return asked.get(f.path);
+    };
+    const first = (async () => {
+      const page = listed.files.find((f) => f.path === listed.run);
+      if (!soon || page === undefined) return listed.files;
+      const doc = new DOMParser().parseFromString(text.decode(await body(page)), "text/html");
+      const named = new Set([...doc.querySelectorAll("script[src], link[href]")].map((e) => (e.getAttribute("src") ?? e.getAttribute("href")).replace(/^\.?\//, "")));
+      return listed.files.filter((f) => f === page || named.has(f.path));
+    })();
+    first.then((files) => files.forEach(body)).catch(() => undefined);
+    const m = (await porting).check(signature, manifest);
     await caches.delete(BUNDLE + hash);
     const cache = await caches.open(BUNDLE + hash);
-    const before = await inUse();
-    await Promise.all(
-      m.files.map(async (f) => {
-        const reused = before?.files.get(f.path);
-        let body = reused?.sha === f.sha256 ? reused.bytes : null;
-        body ??= await fetchBytes(file(`files/${f.sha256}`));
-        if (body.length !== f.size || (await sha256(body)) !== f.sha256) throw new Error(`${f.path} is not the file the signature covers`);
-        await cache.put(new URL(f.path, here), new Response(body, { headers: { "content-type": typeOf(f.path) } }));
-      }),
-    );
+    const keep = async (f) => cache.put(new URL(f.path, here), new Response(await body(f), { headers: { "content-type": typeOf(f.path) } }));
+    // The manifest first, checked: by it the service worker fetches and checks a file asked for before it came.
     await cache.put(new URL("__manifest", here), new Response(manifest));
     await cache.put(new URL("__signature", here), new Response(signature));
-    await cache.put(new URL("__done", here), new Response(m.version));
+    await cache.put(new URL("__site", here), new Response(site.href));
+    const now = new Set((await first).map((f) => f.path));
+    await Promise.all(m.files.filter((f) => now.has(f.path)).map(keep));
+    const rest = async () => {
+      // The core first, alone on the line: the home opens with it; the rest (the reader of PDFs, the dictionaries) after.
+      const left = m.files.filter((f) => !now.has(f.path));
+      await Promise.all(left.filter((f) => f.path === CORE).map(keep));
+      await Promise.all(left.filter((f) => f.path !== CORE).map(keep));
+      await cache.put(new URL("__done", here), new Response(m.version));
+    };
+    if (!soon) await rest();
     const html = await (await cache.match(new URL(m.run, here))).text();
-    return { hash, version: m.version, html };
+    return { hash, version: m.version, html, rest: soon ? rest : undefined };
   };
 
   /** The files of the bundle in use, by path, for the unchanged ones not to be fetched again. */
@@ -207,7 +248,7 @@ async function main() {
   if (chosen === null) try {
     const hash = await asking;
     if (hash !== null && hash !== chosen?.hash) {
-      const fresh = await ensure(hash);
+      const fresh = await ensure(hash, true);
       if (chosen === null || newer(fresh.version, chosen.version)) chosen = fresh;
       else console.warn(`Nearbytes: the bundle ${fresh.version} is not newer than the one kept, ${chosen.version}: refused`);
     }
@@ -216,6 +257,7 @@ async function main() {
   }
   if (chosen === null) throw new Error("no application bundle could be verified");
   console.info(`Nearbytes: the app bundle ${chosen.version} (${chosen.hash.slice(0, 12)}), signature verified`);
+  await working;
   await host.put(pointer, new Response(chosen.hash));
   // The service worker deletes a bundle only once no open window uses it: this page says which it runs, a bundle it
   // stages and the one it takes over (sw.js; bugs/page-open-across-site-republish-hangs-at: another tab's start
@@ -240,6 +282,8 @@ async function main() {
     },
   };
   run(chosen.html);
+  // What did not come is fetched when it is asked for (sw.js), and the whole again at the next start.
+  chosen.rest?.().catch((e) => console.warn(`Nearbytes: the rest of the bundle did not come: ${e.message}`));
 }
 
 /** Puts the bundle's page in this one, its scripts made to run; this page's own head (the policy) stays. */

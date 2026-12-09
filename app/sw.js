@@ -68,6 +68,33 @@ async function ofBundle(url, scope, caches, client) {
   return undefined;
 }
 
+const TYPES = { js: "text/javascript", mjs: "text/javascript", css: "text/css", json: "application/json", webmanifest: "application/manifest+json", png: "image/png", svg: "image/svg+xml", ico: "image/x-icon", woff2: "font/woff2", woff: "font/woff", wasm: "application/wasm", txt: "text/plain", html: "text/html" };
+
+/** A file of the bundle the asking window runs that has not come yet (a first visit runs before the bundle is whole,
+ * host.js): fetched by the hash its checked manifest lists, checked, kept and answered; undefined when it lists none. */
+async function coming(url, scope, caches, fetcher, client) {
+  if (!url.startsWith(scope)) return undefined;
+  const path = decodeURIComponent(new URL(url).pathname.slice(new URL(scope).pathname.length));
+  if (OWN.test(path)) return undefined;
+  for (const hash of new Set([...(await usedBy(caches, scope, client)), await current(caches, scope)])) {
+    if (hash === null) continue;
+    const cache = await caches.open(BUNDLE + hash);
+    const [manifest, site] = [await cache.match(`${scope}__manifest`), await cache.match(`${scope}__site`)];
+    if (!manifest || !site) continue;
+    const f = JSON.parse(await manifest.text()).files.find((x) => x.path === path);
+    if (f === undefined) continue;
+    const got = await fetcher(new URL(`files/${f.sha256}`, await site.text()).href);
+    if (!got.ok) return got;
+    const bytes = await got.arrayBuffer();
+    const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (bytes.byteLength !== f.size || sha !== f.sha256) return Response.error();
+    const answer = new Response(bytes, { headers: { "content-type": TYPES[path.split(".").pop()] ?? "application/octet-stream" } });
+    await cache.put(`${scope}${path}`, answer.clone());
+    return answer;
+  }
+  return undefined;
+}
+
 /**
  * Window `id` uses bundle `hash` (`only`: that one alone, at its start or once it took a newer one over; else one more,
  * staged). Then every bundle kept that is neither the one in use nor used by an open window is deleted; a window of the
@@ -104,10 +131,14 @@ async function uses(caches, clients, scope, id, hash, only) {
 async function answer(request, caches, fetcher, scope, later = (p) => p.catch(() => {}), client) {
   const own = scope === undefined ? undefined : await ofBundle(typeof request === "string" ? request : request.url, scope, caches, client);
   if (own) return own;
+  const late = scope === undefined ? undefined : await coming(typeof request === "string" ? request : request.url, scope, caches, fetcher, client);
+  if (late) return late;
   const kept = await caches.open(KEPT);
   const stored = typeof request === "string" || request.cache !== "no-store";
   const had = stored ? await kept.match(request) : undefined;
   if (had) {
+    // The core asked for by its hash (`?build=`) never changes: fetched again behind, it was a second download of it all.
+    if (/[?&]build=/.test(typeof request === "string" ? request : request.url)) return had;
     later(
       Promise.resolve()
         .then(() => fetcher(request))
@@ -125,7 +156,8 @@ async function answer(request, caches, fetcher, scope, later = (p) => p.catch(()
     // An error from the site (not a redirect, which is no failure): what was kept, if anything.
     return (fresh.status >= 400 && (await kept.match(request))) || fresh;
   } catch (e) {
-    const old = await kept.match(request);
+    // The core by a hash not kept, with no network: the core kept, whichever it is, so that the app opens.
+    const old = (await kept.match(request)) ?? (await kept.match(request, { ignoreSearch: true }));
     if (old) return old;
     throw e;
   }
@@ -135,7 +167,7 @@ async function answer(request, caches, fetcher, scope, later = (p) => p.catch(()
  * the device holds at the very next visit, whatever answers (identity 0.5 §4.5); what is not answered now is left for the next answer. */
 async function keepHost(caches, fetcher, scope) {
   const kept = await caches.open(KEPT);
-  await Promise.all([scope, `${scope}host.js`, `${scope}config.json`, `${scope}core/nearbytes_web.wasm`].map(async (url) => {
+  await Promise.all([scope, `${scope}host.js`, `${scope}config.json`, `${scope}core/check.wasm`, `${scope}core/core.json`].map(async (url) => {
     if (await kept.match(url)) return;
     const fresh = await fetcher(url).catch(() => null);
     if (fresh?.ok) await kept.put(url, fresh);
@@ -163,4 +195,4 @@ if (typeof self !== "undefined" && self.addEventListener) {
   });
 }
 
-if (typeof module !== "undefined") module.exports = { answer, ofBundle, uses, keepHost };
+if (typeof module !== "undefined") module.exports = { answer, ofBundle, coming, uses, keepHost };
