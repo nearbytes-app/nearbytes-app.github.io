@@ -1,1 +1,1 @@
-{"format":"nearbytes/update/0.2","layer":"core","version":"1.0.0-beta.130","platform":"android-aarch64","run":"nearbytes.apk","files":[{"path":"nearbytes.apk","size":88224792,"sha256":"18400d411b5e2821b059104862e1906b352495b1b4063bf58751dba1f33bcf58","executable":true}]}
+{"format":"nearbytes/update/0.2","layer":"core","version":"1.0.0-beta.131","platform":"android-aarch64","run":"nearbytes.apk","files":[{"path":"nearbytes.apk","size":88218936,"sha256":"c10e120bbb4b56691badbba0f9e45c7300b0c79eeb1821dceecb6d437a62c424","executable":true}]}
